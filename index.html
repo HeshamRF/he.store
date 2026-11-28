@@ -81,6 +81,18 @@ nav.tabs .n{position:absolute;top:4px;inset-inline-start:calc(50% + 6px);backgro
 .qty{display:flex;gap:8px;align-items:center}.qty button{width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-size:20px;cursor:pointer}.qty input{text-align:center;width:90px}
 .low{color:var(--bad);font-weight:700}
 .note{font-size:13px;color:var(--mut);margin-top:8px}
+.fg{display:block;font-size:13px;color:var(--mut);margin:12px 0 5px}
+.cr,.gr{border:1px solid var(--line);background:var(--card);border-radius:14px;padding:10px;margin-top:10px;display:grid;grid-template-columns:76px 1fr auto;gap:10px;align-items:start}
+.gr{grid-template-columns:1fr auto}
+.pimg{width:76px;height:104px;border-radius:12px;border:2px dashed var(--line);display:grid;place-items:center;overflow:hidden;cursor:pointer;color:var(--mut);font-size:12px;text-align:center;background:var(--bg)}
+.pimg img{width:100%;height:100%;object-fit:cover}
+.pimg.up{opacity:.5}
+.two{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.two label{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:4px}
+.two input[type=color]{width:38px;height:34px;padding:0;border:1px solid var(--line);border-radius:8px;background:none}
+.two input[type=text]{width:84px;padding:8px}
+.xb{background:none;border:0;color:var(--bad);font-size:20px;cursor:pointer;padding:4px 8px}
+.sw{display:inline-block;width:16px;height:16px;border-radius:50%;border:1px solid var(--line);vertical-align:middle}
 </style>
 </head>
 <body>
@@ -108,8 +120,10 @@ const S = { token: LS.get('he_token'), user: LS.get('he_user'), data: LS.get('he
 /* ---------- API ---------- */
 async function api(action, payload = {}) {
   if (!CFG.API_URL) throw new Error('NO_API');
-  const r = await fetch(CFG.API_URL, { method: 'POST', body: JSON.stringify({ action, token: S.token, ...payload }) });
-  const j = await r.json();
+  let r, j;
+  try { r = await fetch(CFG.API_URL, { method: 'POST', body: JSON.stringify({ action, token: S.token, ...payload }) }); }
+  catch (e) { throw new Error('NET: المتصفح ما قدرش يوصل للرابط (غالبًا النشر مش Anyone أو الرابط غلط)'); }
+  try { j = await r.json(); } catch (e) { throw new Error('BADREPLY: الرد مش من الـ API (HTTP ' + r.status + ') — راجع النشر ورابط /exec'); }
   if (!j.ok && j.error === 'AUTH') { logout(true); throw new Error('AUTH'); }
   return j;
 }
@@ -173,7 +187,7 @@ function renderLogin(app) {
       const j = await api('login', { username: $('#u').value, password: $('#p').value });
       if (!j.ok) { er.textContent = j.error === 'LOCKED' ? 'محاولات كتير غلط. جرّب بعد 15 دقيقة' : 'اسم المستخدم أو كلمة المرور غلط'; b.disabled = false; return; }
       S.token = j.token; S.user = j.user; LS.set('he_token', j.token); LS.set('he_user', j.user); S.data = null; S.tab = 'home'; render(); refresh();
-    } catch (x) { er.textContent = x.message === 'NO_API' ? 'لم يتم ربط الشيت بعد (config.js)' : 'تعذر الاتصال. تأكد من الإنترنت'; b.disabled = false; }
+    } catch (x) { er.textContent = x.message === 'NO_API' ? 'لم يتم ربط الشيت بعد (config.js)' : 'تعذر الاتصال — ' + x.message; b.disabled = false; }
   };
 }
 
@@ -238,6 +252,7 @@ function vMore() {
   <button class="row" data-act="products"><div class="m"><div class="t">المنتجات</div><div class="s">${p.rows.length} منتج في كتالوج المتجر</div></div>${svg('tag')}</button>
   <button class="row" data-act="posts"><div class="m"><div class="t">المنشورات</div><div class="s">${posts.rows.length} منشور</div></div></button>
   <button class="row" data-act="site"><div class="m"><div class="t">فتح المتجر</div><div class="s">${esc(CFG.STORE_URL)}</div></div></button>
+  ${mgr ? '<button class="row" data-act="prods"><div class="m"><div class="t">إدارة منتجات المتجر</div><div class="s">إضافة وتعديل المنتجات والألوان والمقاسات والصور</div></div></button>' : ''}
   ${mgr ? '<button class="row" data-act="users"><div class="m"><div class="t">المستخدمون</div><div class="s">إضافة / تعطيل / تغيير كلمة المرور</div></div></button>' : ''}
   <button class="row" data-act="pw"><div class="m"><div class="t">تغيير كلمة المرور الخاصة بي</div></div></button>
   <button class="row" data-act="out"><div class="m"><div class="t" style="color:var(--bad)">تسجيل الخروج</div></div></button></div>`;
@@ -310,6 +325,93 @@ function changePw(target) {
   el.querySelector('#sv').onclick = async () => { const j = await api('setPassword', { username: target, password: $('#np').value }); toast(j.ok ? 'تم تغيير كلمة المرور' : 'كلمة المرور ضعيفة'); if (j.ok) closeSheet(); };
 }
 
+/* ---------- إدارة منتجات المتجر ---------- */
+const IMG_BASE = location.origin + location.pathname.replace(/[^/]*$/, '') + 'products/';
+const imgSrc = x => /^https?:/.test(x || '') ? x : IMG_BASE + (x || '');
+const CAT_NAMES = { women: 'ملابس نسائية', men: 'ملابس رجالي', kids: 'ملابس أطفال', shoes: 'أحذية', acc: 'إكسسوارات' };
+let PF = null, PUP = 0;
+
+async function openProducts() {
+  let j; try { j = await api('catalogAdmin'); } catch (e) { return toast('تعذر الاتصال'); }
+  if (!j.ok) return toast('غير مسموح');
+  const el = sheet(`<h3>منتجات المتجر</h3><div class="note" style="margin:-6px 0 10px">أي تعديل هنا بيظهر في الموقع خلال دقيقة.</div>
+  <div class="list">${j.products.length ? j.products.map(p => { const mn = Math.min(...p.groups.map(g => g.price)); return `<button class="row" data-pe="${p.id}" style="${p.active ? '' : 'opacity:.55'}"><img class="thumb" src="${esc(imgSrc(p.colors[0] && p.colors[0].img))}" alt="" loading="lazy"><div class="m"><div class="t">${esc(p.ar)}</div><div class="s">${esc(CAT_NAMES[p.cat] || '')} · ${p.colors.length} ألوان · ${esc(p.sku)}</div></div><div class="e">${money(mn)}<small>${p.active ? 'ظاهر' : 'مخفي'}</small></div></button>`; }).join('') : '<div class="empty">لا توجد منتجات بعد</div>'}</div>
+  <div class="acts"><button class="btn gold" id="np">+ منتج جديد</button><button class="btn ghost" id="cl">إغلاق</button></div>`);
+  el.querySelector('#cl').onclick = closeSheet;
+  el.querySelector('#np').onclick = () => openProductForm(null);
+  el.querySelectorAll('[data-pe]').forEach(b => b.onclick = () => openProductForm(j.products.find(p => p.id == b.dataset.pe)));
+}
+
+function pfCollect() {
+  const q = (s, r = document) => r.querySelector(s);
+  PF.ar = q('#pf-ar').value; PF.cat = q('#pf-cat').value; PF.mat = q('#pf-mat').value; PF.desc = q('#pf-desc').value; PF.qty0 = q('#pf-qty') ? q('#pf-qty').value : PF.qty0;
+  document.querySelectorAll('.cr').forEach((r, i) => { const c = PF.colors[i]; c.ar = q('[data-k=ar]', r).value; c.c1 = q('[data-k=c1]', r).value; c.c2 = q('[data-k=c2]', r).value; if (!c.locked) c.k = q('[data-k=code]', r).value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
+  document.querySelectorAll('.gr').forEach((r, i) => { const g = PF.groups[i]; g.ar = q('[data-k=gar]', r).value; g.price = q('[data-k=price]', r).value; g.sizes = q('[data-k=sizes]', r).value; });
+}
+
+function openProductForm(p) {
+  PF = p ? { id: p.id, sku: p.sku, ar: p.ar, cat: p.cat, mat: p.mat.ar, desc: p.desc.ar, active: p.active, colors: p.colors.map(c => ({ ...c, locked: true, prev: imgSrc(c.img) })), groups: p.groups.map(g => ({ ar: g.ar, price: g.price, sizes: g.sizes.join(', ') })), qty0: 10 }
+    : { ar: '', cat: 'kids', mat: '', desc: '', colors: [{ k: '', ar: '', c1: '#d63f8c', c2: '#d63f8c', img: '' }], groups: [{ ar: '', price: '', sizes: '' }], qty0: 10 };
+  pfRender();
+}
+
+function pfRender() {
+  const f = PF, isNew = !f.id;
+  const el = sheet(`<h3>${isNew ? 'منتج جديد' : 'تعديل: ' + esc(f.ar)}</h3>
+  <label class="fg">اسم المنتج</label><input type="text" id="pf-ar" value="${esc(f.ar)}" placeholder="مثلاً: فستان سهرة ستان">
+  <label class="fg">الفئة</label><select id="pf-cat">${Object.keys(CAT_NAMES).map(k => `<option value="${k}" ${f.cat === k ? 'selected' : ''}>${CAT_NAMES[k]}</option>`).join('')}</select>
+  <label class="fg">الخامة</label><input type="text" id="pf-mat" value="${esc(f.mat)}" placeholder="مثلاً: ميلتون قطن">
+  <label class="fg">الوصف</label><textarea id="pf-desc" rows="3">${esc(f.desc)}</textarea>
+  <h2>الألوان والصور</h2>${f.colors.map((c, i) => `<div class="cr"><label class="pimg" data-pi="${i}"><input type="file" accept="image/*" hidden data-file="${i}">${c.prev || c.img ? `<img src="${esc(c.prev || imgSrc(c.img))}" alt="">` : '+ صورة'}</label>
+   <div><input type="text" data-k="ar" value="${esc(c.ar)}" placeholder="اسم اللون (مثلاً: بوردو / أسود)"><div class="two"><label>لون 1 <input type="color" data-k="c1" value="${esc(c.c1)}"></label><label>لون 2 <input type="color" data-k="c2" value="${esc(c.c2 || c.c1)}"></label>${c.locked ? `<span class="note">كود: ${esc(c.k)}</span>` : `<input type="text" data-k="code" value="${esc(c.k || '')}" placeholder="كود اختياري" maxlength="4" autocapitalize="characters">`}</div></div>
+   <button class="xb" data-rc="${i}" aria-label="حذف اللون">✕</button></div>`).join('')}
+  <div class="acts"><button class="btn sm ghost" id="ac">+ لون</button></div>
+  <h2>المقاسات والأسعار</h2>${f.groups.map((g, i) => `<div class="gr"><div><input type="text" data-k="gar" value="${esc(g.ar)}" placeholder="اسم المجموعة (مثلاً: من 6 إلى 10 سنوات)"><div class="two"><input type="text" inputmode="decimal" data-k="price" value="${esc(g.price)}" placeholder="السعر" style="width:100px"><input type="text" data-k="sizes" value="${esc(g.sizes)}" placeholder="المقاسات: 6, 8, 10" style="flex:1;width:auto"></div></div><button class="xb" data-rg="${i}" aria-label="حذف">✕</button></div>`).join('')}
+  <div class="acts"><button class="btn sm ghost" id="ag">+ مجموعة مقاسات</button></div>
+  ${isNew ? `<label class="fg">الكمية المبدئية لكل مقاس (0 = غير متاح لحد ما تضيف كمية)</label><input type="text" inputmode="numeric" id="pf-qty" value="${esc(f.qty0)}">` : '<div class="note">المقاسات الجديدة بس هتتضاف للمخزون بكمية 0؛ عدّلها من المخزون.</div>'}
+  <div class="err" id="pf-err" role="alert"></div>
+  <div class="acts"><button class="btn gold" id="pf-sv">حفظ</button>${isNew ? '' : `<button class="btn ghost" id="pf-act">${f.active ? 'إخفاء من الموقع' : 'إظهار في الموقع'}</button>`}<button class="btn ghost" id="pf-cl">إلغاء</button></div>`);
+  const keep = fn => () => { pfCollect(); fn(); pfRender(); };
+  el.querySelector('#pf-cl').onclick = closeSheet;
+  el.querySelector('#ac').onclick = keep(() => PF.colors.push({ k: '', ar: '', c1: '#d63f8c', c2: '#d63f8c', img: '' }));
+  el.querySelector('#ag').onclick = keep(() => PF.groups.push({ ar: '', price: '', sizes: '' }));
+  el.querySelectorAll('[data-rc]').forEach(b => b.onclick = keep(() => { if (PF.colors.length > 1) PF.colors.splice(+b.dataset.rc, 1); }));
+  el.querySelectorAll('[data-rg]').forEach(b => b.onclick = keep(() => { if (PF.groups.length > 1) PF.groups.splice(+b.dataset.rg, 1); }));
+  el.querySelectorAll('[data-file]').forEach(inp => inp.onchange = async () => {
+    const i = +inp.dataset.file, file = inp.files[0]; if (!file) return; pfCollect();
+    const box = el.querySelector(`[data-pi="${i}"]`); box.classList.add('up'); PUP++;
+    try { const sh = await shrink(file), data = sh.data; PF.colors[i].prev = data;
+      const cc = PF.colors[i], rowEl = el.querySelectorAll('.cr')[i];
+      if (cc.c1 === '#d63f8c' && cc.c2 === '#d63f8c' && sh.c1) { cc.c1 = sh.c1; cc.c2 = sh.c2 || sh.c1; rowEl.querySelector('[data-k=c1]').value = cc.c1; rowEl.querySelector('[data-k=c2]').value = cc.c2; } box.innerHTML = `<img src="${data}" alt="">`;
+      const j = await api('uploadImage', { data }); if (!j.ok) throw new Error(j.error || 'فشل الرفع'); PF.colors[i].img = j.url; }
+    catch (e) { PF.colors[i].img = ''; PF.colors[i].prev = ''; box.innerHTML = '+ صورة'; document.getElementById('pf-err').textContent = 'تعذر رفع الصورة: ' + (e.message || ''); }
+    finally { PUP--; box.classList.remove('up'); }
+  });
+  const act = el.querySelector('#pf-act'); if (act) act.onclick = async () => { const j = await api('setActive', { id: f.id, active: !f.active }); toast(j.ok ? 'تم' : 'تعذر التنفيذ'); openProducts(); };
+  el.querySelector('#pf-sv').onclick = async () => {
+    pfCollect(); const er = document.getElementById('pf-err'); er.textContent = '';
+    if (PUP) { er.textContent = 'استنى لحد ما الصور تخلص رفع'; return; }
+    const prod = { id: PF.id, ar: PF.ar, cat: PF.cat, mat: PF.mat, desc: PF.desc,
+      colors: PF.colors.map(c => ({ k: c.k, ar: c.ar, c1: c.c1, c2: c.c2, img: c.img })),
+      groups: PF.groups.map(g => ({ ar: g.ar, price: Number(String(g.price).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))), sizes: String(g.sizes).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).split(/[,،\s]+/).filter(Boolean) })) };
+    const btn = document.getElementById('pf-sv'); btn.disabled = true; btn.textContent = 'جاري الحفظ…';
+    try { const j = await api('saveProduct', { product: prod, qty0: Number(PF.qty0) || 0 });
+      if (!j.ok) { er.textContent = j.error || 'تعذر الحفظ'; btn.disabled = false; btn.textContent = 'حفظ'; return; }
+      toast('✓ تم الحفظ (الكود ' + j.sku + ') وهيظهر في الموقع خلال دقيقة'); openProducts(); refresh(true);
+    } catch (e) { er.textContent = 'تعذر الاتصال'; btn.disabled = false; btn.textContent = 'حفظ'; }
+  };
+}
+
+function shrink(file, maxW = 900, maxH = 1350) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onerror = rej;
+    r.onload = () => { const im = new Image(); im.onerror = () => rej(new Error('الصورة غير مدعومة')); im.onload = () => {
+      const k = Math.min(1, maxW / im.width, maxH / im.height), w = Math.round(im.width * k), h = Math.round(im.height * k), c = document.createElement('canvas');
+      c.width = w; c.height = h; const x = c.getContext('2d'); x.drawImage(im, 0, 0, w, h);
+      const avg = (fx0, fx1, fy0, fy1) => { try { const d = x.getImageData(Math.round(w * fx0), Math.round(h * fy0), Math.max(1, Math.round(w * (fx1 - fx0))), Math.max(1, Math.round(h * (fy1 - fy0)))).data; let r = 0, g = 0, b = 0, n = d.length / 4; for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; } return '#' + [r, g, b].map(v => Math.round(v / n).toString(16).padStart(2, '0')).join(''); } catch (e) { return null; } };
+      res({ data: c.toDataURL('image/jpeg', .82), c1: avg(.25, .45, .22, .38), c2: avg(.25, .45, .68, .84) }); }; im.src = r.result; };
+    r.readAsDataURL(file); });
+}
+
 /* ---------- events ---------- */
 function bind() {
   document.querySelectorAll('[data-go]').forEach(a => a.onclick = () => { S.tab = a.dataset.go; render(); });
@@ -320,7 +422,7 @@ function bind() {
   const oq = $('#oq'); if (oq) oq.oninput = e => { S.f.oq = e.target.value; const p = e.target.selectionStart; render(); const n = $('#oq'); n.focus(); n.setSelectionRange(p, p); };
   const sq = $('#sq'); if (sq) sq.oninput = e => { S.f.sq = e.target.value; const p = e.target.selectionStart; render(); const n = $('#sq'); n.focus(); n.setSelectionRange(p, p); };
   const as = $('#addStock'); if (as) as.onclick = openAddStock;
-  document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => ({ products: () => openList('products', 'المنتجات'), posts: () => openList('posts', 'المنشورات'), site: () => window.open(CFG.STORE_URL, '_blank', 'noopener'), users: openUsers, pw: () => changePw(''), out: () => logout() })[b.dataset.act]());
+  document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => ({ products: () => openList('products', 'المنتجات'), posts: () => openList('posts', 'المنشورات'), site: () => window.open(CFG.STORE_URL, '_blank', 'noopener'), users: openUsers, prods: openProducts, pw: () => changePw(''), out: () => logout() })[b.dataset.act]());
 }
 
 /* ---------- data ---------- */
